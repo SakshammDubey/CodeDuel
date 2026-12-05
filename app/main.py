@@ -7,6 +7,8 @@ from app.api import players
 
 from app.api import players, rooms
 
+from app.ws import routes as ws_routes 
+
 app= FastAPI(title= "CodeDuel API")
 
 app= FastAPI(title= settings.app_name, debug= settings.debug)
@@ -24,6 +26,7 @@ app.include_router(players.router)
 app.include_router(players.router)
 app.include_router(rooms.router)
 
+app.include_router(ws_routes.router)
 @app.get("/")
 def root():
     return {"name": "CodeDuel API", "docs": "/docs"}

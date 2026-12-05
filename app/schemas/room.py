@@ -66,6 +66,7 @@ class MemberOut(BaseModel):
     nickname: str
     language: Language
     ready: bool
+    connected: bool
     is_host: bool
 
 
