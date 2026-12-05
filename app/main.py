@@ -1,7 +1,10 @@
 from fastapi import FastAPI
-from fastpai.middleware.cors import CORSMiddleware
+from fastapi.middleware.cors import CORSMiddleware
 
 from app.core.config import settings
+
+from app.api import players 
+
 
 app= FastAPI(title= "CodeDuel API")
 
@@ -14,6 +17,8 @@ app.add_middleware(
     allow_methods= ["*"],
     allow_headers= ["*"],
 )
+
+app.include_router(players.router)
 
 @app.get("/")
 def root():

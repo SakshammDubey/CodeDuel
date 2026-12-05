@@ -7,7 +7,7 @@ class Settings(BaseSettings):
     secret_key: str  # no default: the app refuses to start without it
     allowed_origins: str = "http://localhost:5173"
     database_url: str = "sqlite:///./codeduel.db"
-
+    token_expire_days: int = 30
     model_config = SettingsConfigDict(env_file=".env")
 
     @property
