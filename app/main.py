@@ -5,6 +5,7 @@ from app.core.config import settings
 
 from app.api import players 
 
+from app.api import players, rooms
 
 app= FastAPI(title= "CodeDuel API")
 
@@ -19,6 +20,9 @@ app.add_middleware(
 )
 
 app.include_router(players.router)
+
+app.include_router(players.router)
+app.include_router(rooms.router)
 
 @app.get("/")
 def root():
