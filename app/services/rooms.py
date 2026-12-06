@@ -1,11 +1,14 @@
 import secrets
 import threading
+
 from dataclasses import dataclass, field
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 
 from app.schemas.room import Language, RoomSettings
 from app.schemas.room import Language, MemberOut, RoomOut, RoomSettings
-# No 0/O or 1/I/L: easier to read aloud and type
+from app.core.config import settings
+
+
 CODE_ALPHABET = "ABCDEFGHJKMNPQRSTUVWXYZ23456789"
 CODE_LENGTH = 6
 MAX_PLAYERS = 2
@@ -41,11 +44,12 @@ class Room:
     code: str
     host_id: str
     settings: RoomSettings
-    # waiting -> lobby (2 players) -> later: countdown, active, finished
-    status: str = "waiting"
+    status: str = "waiting"  # waiting -> lobby -> countdown -> active -> finished
+    starts_at: datetime | None = None
+    ends_at: datetime | None = None
+    end_reason: str | None = None
     members: dict[str, Member] = field(default_factory=dict)
-    created_at: datetime = field(
-        default_factory=lambda: datetime.now(timezone.utc))
+    created_at: datetime = field(default_factory=lambda: datetime.now(timezone.utc))
 
 
 _rooms: dict[str, Room] = {}
@@ -73,7 +77,7 @@ def join_room(code: str, player_id: str, nickname: str, language: Language) -> R
         room = _rooms.get(code.upper())
         if room is None:
             raise RoomNotFound(code)
-        if player_id in room.members:  # refreshed the page or re-clicked: not an error
+        if player_id in room.members: 
             return room
         if len(room.members) >= MAX_PLAYERS:
             raise RoomFull(code)
@@ -93,7 +97,6 @@ def get_room(code: str, player_id: str) -> Room:
         return room
 
 def _member(code: str, player_id: str) -> tuple[Room, Member]:
-    """Caller must hold the lock."""
     room = _rooms.get(code.upper())
     if room is None:
         raise RoomNotFound(code)
@@ -108,14 +111,15 @@ def set_connected(code: str, player_id: str, connected: bool) -> Room:
         room, member = _member(code, player_id)
         member.connected = connected
         if not connected:
-            member.ready = False  # leaving the lobby cancels your Ready
+            member.ready = False  
         return room
 
 
 def set_ready(code: str, player_id: str, ready: bool) -> Room:
     with _lock:
         room, member = _member(code, player_id)
-        member.ready = ready
+        if room.status in ("waiting", "lobby", "countdown"):
+            member.ready = ready
         return room
 
 
@@ -124,6 +128,10 @@ def to_out(room: Room) -> RoomOut:
         code=room.code,
         status=room.status,
         settings=room.settings,
+        starts_at=room.starts_at,
+        ends_at=room.ends_at,
+        end_reason=room.end_reason,
+        server_time=datetime.now(timezone.utc),
         members=[
             MemberOut(
                 player_id=m.player_id,
@@ -133,6 +141,60 @@ def to_out(room: Room) -> RoomOut:
                 connected=m.connected,
                 is_host=(m.player_id == room.host_id),
             )
-            for m in list(room.members.values())  # copy: another thread may be joining
+            for m in list(room.members.values())  
         ],
     )
+
+
+COUNTDOWN_SECONDS = 3
+
+
+def try_start_countdown(code: str) -> Room | None:
+    """Begin the countdown if both players are connected and ready."""
+    with _lock:
+        room = _rooms.get(code.upper())
+        if room is None or room.status != "lobby":
+            return None
+        everyone_ready = len(room.members) == MAX_PLAYERS and all(
+            m.ready and m.connected for m in room.members.values()
+        )
+        if not everyone_ready:
+            return None
+        if settings.match_seconds_override:
+            duration = timedelta(seconds=settings.match_seconds_override)
+        else:
+            duration = timedelta(minutes=room.settings.duration_minutes)
+        room.status = "countdown"
+        room.starts_at = datetime.now(timezone.utc) + timedelta(seconds=COUNTDOWN_SECONDS)
+        room.ends_at = room.starts_at + duration
+        return room
+
+
+def cancel_countdown(code: str) -> Room | None:
+    with _lock:
+        room = _rooms.get(code.upper())
+        if room is None or room.status != "countdown":
+            return None
+        room.status = "lobby"
+        room.starts_at = None
+        room.ends_at = None
+        return room
+
+
+def begin_match(code: str) -> Room | None:
+    with _lock:
+        room = _rooms.get(code.upper())
+        if room is None or room.status != "countdown":
+            return None
+        room.status = "active"
+        return room
+
+
+def finish_match(code: str, reason: str) -> Room | None:
+    with _lock:
+        room = _rooms.get(code.upper())
+        if room is None or room.status != "active":
+            return None
+        room.status = "finished"
+        room.end_reason = reason
+        return room

@@ -1,7 +1,8 @@
 from enum import Enum
 from typing import Literal
-
 from pydantic import BaseModel, model_validator
+from datetime import datetime
+
 
 
 class DuelMode(str, Enum):
@@ -46,7 +47,7 @@ class RoomSettings(BaseModel):
 
     @model_validator(mode="after")
     def check_combination(self):
-        # Decided earlier: Inferno is nearly unwinnable in 10 minutes
+       
         if self.difficulty == Difficulty.inferno and self.duration_minutes == 10:
             raise ValueError("Inferno is not available for 10-minute duels")
         return self
@@ -75,3 +76,7 @@ class RoomOut(BaseModel):
     status: str
     settings: RoomSettings
     members: list[MemberOut]
+    starts_at: datetime | None = None
+    ends_at: datetime | None = None
+    end_reason: str | None = None
+    server_time: datetime

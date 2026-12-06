@@ -5,10 +5,12 @@ from app.db import SessionLocal
 from app.models.player import Player
 from app.services import rooms
 from app.ws.manager import manager
+from app.ws import timers
+from app.ws.events import push_state
 
 router = APIRouter()
 
-POLICY_VIOLATION = 1008  
+POLICY_VIOLATION = 1008
 
 
 async def push_state(code: str, room: rooms.Room) -> None:
@@ -20,7 +22,6 @@ async def push_state(code: str, room: rooms.Room) -> None:
 async def room_socket(websocket: WebSocket, code: str, token: str = ""):
     code = code.upper()
 
-    # 1. Who is this?
     player_id = decode_access_token(token)
     with SessionLocal() as db:
         player = db.get(Player, player_id) if player_id else None
@@ -28,14 +29,12 @@ async def room_socket(websocket: WebSocket, code: str, token: str = ""):
         await websocket.close(code=POLICY_VIOLATION)
         return
 
-    # 2. Are they a member of this room?
     try:
         rooms.get_room(code, player.id)
     except rooms.RoomError:
         await websocket.close(code=POLICY_VIOLATION)
         return
 
-    # 3. Connect, then tell everyone in the room
     await websocket.accept()
     manager.register(code, player.id, websocket)
     await push_state(code, rooms.set_connected(code, player.id, True))
@@ -45,17 +44,23 @@ async def room_socket(websocket: WebSocket, code: str, token: str = ""):
             message = await websocket.receive_json()
             kind = message.get("type") if isinstance(message, dict) else None
             if kind == "ready":
-                room = rooms.set_ready(code, player.id, bool(message.get("value")))
+                ready = bool(message.get("value"))
+                room = rooms.set_ready(code, player.id, ready)
+                if ready:
+                    started = rooms.try_start_countdown(code)
+                    if started is not None:
+                        timers.start_match_timer(started)
+                        room = started
+                else:
+                    room = await timers.cancel_countdown(code) or room
                 await push_state(code, room)
-            elif kind == "ping":
-                await websocket.send_json({"type": "pong"})
-            else:
-                await websocket.send_json({"type": "error", "detail": "unknown message type"})
     except WebSocketDisconnect:
         pass
     finally:
         if manager.unregister(code, player.id, websocket):
             try:
-                await push_state(code, rooms.set_connected(code, player.id, False))
+                room = rooms.set_connected(code, player.id, False)
+                room = await timers.cancel_countdown(code) or room
+                await push_state(code, room)
             except rooms.RoomError:
                 pass
